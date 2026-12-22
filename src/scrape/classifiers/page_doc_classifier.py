@@ -15,6 +15,20 @@ from playwright.sync_api import Page
 from scrape.classifiers.models import ClassifiedLink, DocumentType, WebsiteType
 
 
+_GOOGLE_DOC_ID_RE = re.compile(r"/document/(?:u/\d+/)?d/([\w-]+)")
+
+
+def extract_google_doc_id(url: str) -> str | None:
+    """Return the file ID from a docs.google.com/document URL, else None."""
+    match = _GOOGLE_DOC_ID_RE.search(urlparse(url).path)
+    return match.group(1) if match else None
+
+
+def build_drive_view_url(file_id: str) -> str:
+    """Return the Drive viewer URL for a file ID (used for classification only)."""
+    return f"https://drive.google.com/file/d/{file_id}/view"
+
+
 class _TitleParser(HTMLParser):
     """Lightweight HTML parser to extract text inside the first <title> element."""
 
@@ -220,6 +234,11 @@ class GoogleDrivePageDocumentStrategy(PageDocumentClassifierStrategy):
 class GoogleDocPageDocumentStrategy(PageDocumentClassifierStrategy):
     """Playwright page-based DocumentType strategy for Google Docs, Sheets, and Slides pages."""
 
+    def __init__(
+        self, drive_strategy: PageDocumentClassifierStrategy | None = None
+    ) -> None:
+        self._drive = drive_strategy or GoogleDrivePageDocumentStrategy()
+
     @property
     def website_type(self) -> WebsiteType:
         return WebsiteType.GOOGLE_DOC
@@ -233,6 +252,16 @@ class GoogleDocPageDocumentStrategy(PageDocumentClassifierStrategy):
         if "/presentation/" in path:
             return DocumentType.PPTX
         if "/document/" in path:
+            file_id = extract_google_doc_id(page_url)
+            if file_id:
+                try:
+                    page.goto(build_drive_view_url(file_id))
+                    result = self._drive.classify_page(page)
+                    if result != DocumentType.UNSUPPORTED_FORMAT:
+                        return result
+                    page.goto(page_url)
+                except Exception:
+                    pass
             title = _extract_page_title(page)
             if ".docx" in title.lower():
                 return DocumentType.MICROSOFT_WORD
@@ -249,6 +278,16 @@ class GoogleDocPageDocumentStrategy(PageDocumentClassifierStrategy):
         if "/presentation/" in path:
             return DocumentType.PPTX
         if "/document/" in path:
+            file_id = extract_google_doc_id(page_url)
+            if file_id:
+                try:
+                    await page.goto(build_drive_view_url(file_id))
+                    result = await self._drive.classify_page_async(page)
+                    if result != DocumentType.UNSUPPORTED_FORMAT:
+                        return result
+                    await page.goto(page_url)
+                except Exception:
+                    pass
             title = await _extract_page_title_async(page)
             if ".docx" in title.lower():
                 return DocumentType.MICROSOFT_WORD
