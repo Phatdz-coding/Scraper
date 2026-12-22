@@ -10,3 +10,4 @@ dist/
 links.txt
 build/
 scrape.spec
+.vscode/
